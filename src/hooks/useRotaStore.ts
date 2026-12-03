@@ -86,6 +86,29 @@ function describeAuthError(error: unknown): string {
   }
 }
 
+function describeFirestoreError(error: unknown): string {
+  const code = getAuthErrorCode(error) ?? '';
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const has = (text: string) => code.includes(text) || message.includes(text);
+
+  if (has('permission-denied') || has('insufficient permissions')) {
+    return 'O banco de dados recusou o acesso aos seus dados (permission-denied). Confira se as regras do Firestore estão publicadas no banco usado pelo app e se você entrou com o mesmo e-mail Google de antes.';
+  }
+  if (has('unavailable') || has('offline') || has('network')) {
+    return 'Não foi possível conectar ao banco de dados. Verifique sua internet e toque em "Tentar novamente".';
+  }
+  if (has('not-found') || has('does not exist')) {
+    return 'O banco de dados do app não foi encontrado no Firebase. Confira a configuração do projeto.';
+  }
+  if (has('failed-precondition') || has('index')) {
+    return 'O banco de dados precisa de um índice para essa consulta. Veja o console do navegador para o link de criação.';
+  }
+  if (has('unauthenticated')) {
+    return 'Sua sessão expirou. Saia e entre novamente com sua conta Google.';
+  }
+  return `Não foi possível carregar seus dados${code ? ` (${code})` : ''}. Toque em "Tentar novamente".`;
+}
+
 function generateId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -108,6 +131,9 @@ export function useRotaStore() {
   const [cloudState, setCloudState] = useState<AppState>(createEmptyState);
   const [cloudReady, setCloudReady] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncAttempt, setSyncAttempt] = useState(0);
+  const [retryingSync, setRetryingSync] = useState(false);
 
   const state = cloudState;
 
@@ -123,6 +149,11 @@ export function useRotaStore() {
   );
 
   const dismissToast = useCallback(() => setToast(null), []);
+
+  const reportSyncError = useCallback((error: unknown, path: string) => {
+    console.error(`[sync] Failed to load ${path}:`, error);
+    setSyncError(describeFirestoreError(error));
+  }, []);
 
   // Ensure user profile and default empty vehicles exist in Firestore
   const ensureCloudUserInitialized = useCallback(async (u: User) => {
@@ -228,18 +259,17 @@ export function useRotaStore() {
       try {
         if (nextUser) {
           setAuthError(null);
+          setSyncError(null);
           setCloudReady(false);
           try {
             await ensureCloudUserInitialized(nextUser);
           } catch (error) {
             console.error('[auth] Failed to initialize user data:', error);
-            showToast(
-              'Conta conectada, mas houve um erro ao preparar seus dados na nuvem.',
-              'error'
-            );
+            setSyncError(describeFirestoreError(error));
           }
           setCloudReady(true);
         } else {
+          setSyncError(null);
           setCloudReady(false);
           setCloudState(createEmptyState());
         }
@@ -273,7 +303,7 @@ export function useRotaStore() {
             }));
           }
         },
-        (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+        (err) => reportSyncError(err, `users/${uid}`)
       )
     );
 
@@ -304,7 +334,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, vehicles: nextVehicles }));
         },
         (err) =>
-          handleFirestoreError(err, OperationType.LIST, `users/${uid}/vehicles`)
+          reportSyncError(err, `users/${uid}/vehicles`)
       )
     );
 
@@ -324,7 +354,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, shifts: list }));
         },
         (err) =>
-          handleFirestoreError(err, OperationType.LIST, `users/${uid}/shifts`)
+          reportSyncError(err, `users/${uid}/shifts`)
       )
     );
 
@@ -342,7 +372,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, fuelLogs: list }));
         },
         (err) =>
-          handleFirestoreError(err, OperationType.LIST, `users/${uid}/fuelLogs`)
+          reportSyncError(err, `users/${uid}/fuelLogs`)
       )
     );
 
@@ -360,7 +390,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, expenses: list }));
         },
         (err) =>
-          handleFirestoreError(err, OperationType.LIST, `users/${uid}/expenses`)
+          reportSyncError(err, `users/${uid}/expenses`)
       )
     );
 
@@ -374,10 +404,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, maintenanceItems: list }));
         },
         (err) =>
-          handleFirestoreError(
-            err,
-            OperationType.LIST,
-            `users/${uid}/maintenanceItems`
+          reportSyncError(err, `users/${uid}/maintenanceItems`
           )
       )
     );
@@ -396,10 +423,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, maintenanceLogs: list }));
         },
         (err) =>
-          handleFirestoreError(
-            err,
-            OperationType.LIST,
-            `users/${uid}/maintenanceLogs`
+          reportSyncError(err, `users/${uid}/maintenanceLogs`
           )
       )
     );
@@ -418,10 +442,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, vaultRedemptions: list }));
         },
         (err) =>
-          handleFirestoreError(
-            err,
-            OperationType.LIST,
-            `users/${uid}/vaultRedemptions`
+          reportSyncError(err, `users/${uid}/vaultRedemptions`
           )
       )
     );
@@ -446,10 +467,7 @@ export function useRotaStore() {
           }
         },
         (err) =>
-          handleFirestoreError(
-            err,
-            OperationType.GET,
-            `users/${uid}/routes/active`
+          reportSyncError(err, `users/${uid}/routes/active`
           )
       )
     );
@@ -457,7 +475,22 @@ export function useRotaStore() {
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [user, cloudReady]);
+  }, [user, cloudReady, syncAttempt, reportSyncError]);
+
+  const retrySync = useCallback(async () => {
+    if (!user) return;
+    setRetryingSync(true);
+    setSyncError(null);
+    try {
+      await ensureCloudUserInitialized(user);
+    } catch (error) {
+      console.error('[sync] Retry failed:', error);
+      setSyncError(describeFirestoreError(error));
+    } finally {
+      setSyncAttempt((n) => n + 1);
+      setRetryingSync(false);
+    }
+  }, [user, ensureCloudUserInitialized]);
 
   // Surface errors from a previous redirect-based sign-in attempt
   useEffect(() => {
@@ -1209,6 +1242,9 @@ export function useRotaStore() {
     authLoading,
     authError,
     signingIn,
+    syncError,
+    retryingSync,
+    retrySync,
     toast,
     dismissToast,
     showToast,
