@@ -1,13 +1,17 @@
-import { LogIn, ShieldCheck, Smartphone } from 'lucide-react';
+import { AlertTriangle, Loader2, LogIn, ShieldCheck, Smartphone } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthGateProps {
   onSignInGoogle: () => void;
+  signingIn?: boolean;
+  errorMessage?: string | null;
   onAppInstalled?: () => void;
 }
 
 export function AuthGate({
   onSignInGoogle,
+  signingIn = false,
+  errorMessage,
   onAppInstalled,
 }: AuthGateProps) {
   return (
@@ -40,14 +44,29 @@ export function AuthGate({
             </div>
           </div>
 
-          <div className="space-y-3">
+          <div className="flex flex-col gap-3">
+            {errorMessage && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed"
+              >
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <span className="break-words min-w-0">{errorMessage}</span>
+              </div>
+            )}
             <button
               type="button"
               onClick={onSignInGoogle}
-              className="w-full h-12 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#05140E] font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+              disabled={signingIn}
+              aria-busy={signingIn}
+              className="w-full h-12 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-70 disabled:cursor-wait text-[#05140E] font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
             >
-              <LogIn className="w-4 h-4" />
-              <span>Entrar com e-mail Google</span>
+              {signingIn ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <LogIn className="w-4 h-4" />
+              )}
+              <span>{signingIn ? 'Entrando...' : 'Entrar com e-mail Google'}</span>
             </button>
           </div>
         </div>

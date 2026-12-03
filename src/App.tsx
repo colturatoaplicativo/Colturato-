@@ -55,6 +55,8 @@ function MainApp() {
         )}
         <AuthGate
           onSignInGoogle={store.signInWithGoogle}
+          signingIn={store.signingIn}
+          errorMessage={store.authError}
           onAppInstalled={() =>
             store.showToast('Aplicativo instalado na tela inicial!', 'success')
           }
