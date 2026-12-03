@@ -1,0 +1,345 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidReserveSplit(split) {
+      return split is map
+        && split.keys().hasAll(['ipvaSeguro', 'manutencao', 'depreciacao'])
+        && split.keys().hasOnly(['ipvaSeguro', 'manutencao', 'depreciacao'])
+        && split.ipvaSeguro is number && split.ipvaSeguro >= 0 && split.ipvaSeguro <= 1
+        && split.manutencao is number && split.manutencao >= 0 && split.manutencao <= 1
+        && split.depreciacao is number && split.depreciacao >= 0 && split.depreciacao <= 1;
+    }
+
+    function isValidReserveConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll(['mode', 'annualIpva', 'annualInsurance', 'annualDepreciation', 'annualMaintenance', 'annualKm'])
+        && cfg.keys().hasOnly(['mode', 'annualIpva', 'annualInsurance', 'annualDepreciation', 'annualMaintenance', 'annualKm'])
+        && cfg.mode in ['manual', 'wizard']
+        && cfg.annualIpva is number && cfg.annualIpva >= 0
+        && cfg.annualInsurance is number && cfg.annualInsurance >= 0
+        && cfg.annualDepreciation is number && cfg.annualDepreciation >= 0
+        && cfg.annualMaintenance is number && cfg.annualMaintenance >= 0
+        && cfg.annualKm is number && cfg.annualKm >= 0;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'dailyNetGoal', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'dailyNetGoal', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.dailyNetGoal is number && data.dailyNetGoal >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVehicle(data, userId, vehicleId) {
+      return data.keys().hasAll(['id', 'userId', 'label', 'active', 'model', 'year', 'plate', 'odometer', 'reserveRatePerKm', 'reserveSplit', 'reserveConfig', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'label', 'active', 'model', 'year', 'plate', 'odometer', 'reserveRatePerKm', 'reserveSplit', 'reserveConfig', 'updatedAt'])
+        && data.id == vehicleId
+        && vehicleId in ['moto', 'carro']
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 40
+        && data.active is bool
+        && data.model is string && data.model.size() <= 80
+        && data.year is string && data.year.size() <= 10
+        && data.plate is string && data.plate.size() <= 20
+        && data.odometer is number && data.odometer >= 0
+        && data.reserveRatePerKm is number && data.reserveRatePerKm >= 0
+        && isValidReserveSplit(data.reserveSplit)
+        && isValidReserveConfig(data.reserveConfig)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShift(data, userId, shiftId) {
+      return data.keys().hasAll(['id', 'userId', 'date', 'vehicleId', 'platforms', 'tripsCount', 'grossAmount', 'tipsAmount', 'kmStart', 'kmEnd', 'kmDriven', 'hoursWorked', 'reservaRetida', 'reservaSplit', 'createdAt', 'serverCreatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'date', 'vehicleId', 'platforms', 'tripsCount', 'grossAmount', 'tipsAmount', 'kmStart', 'kmEnd', 'kmDriven', 'hoursWorked', 'reservaRetida', 'reservaSplit', 'notes', 'createdAt', 'serverCreatedAt'])
+        && data.id == shiftId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.date is string && data.date.size() == 10
+        && data.vehicleId in ['moto', 'carro']
+        && data.platforms is list && data.platforms.size() >= 1 && data.platforms.size() <= 5
+        && data.platforms.hasOnly(['Uber', '99', 'iFood', 'Particular', 'Outros'])
+        && data.tripsCount is number && data.tripsCount >= 0
+        && data.grossAmount is number && data.grossAmount >= 0
+        && data.tipsAmount is number && data.tipsAmount >= 0
+        && data.kmStart is number && data.kmStart >= 0
+        && data.kmEnd is number && data.kmEnd >= data.kmStart
+        && data.kmDriven is number && data.kmDriven >= 0
+        && data.hoursWorked is number && data.hoursWorked >= 0
+        && data.reservaRetida is number && data.reservaRetida >= 0
+        && isValidReserveSplit(data.reservaSplit)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.serverCreatedAt is timestamp;
+    }
+
+    function isValidFuel(data, userId, fuelId) {
+      return data.keys().hasAll(['id', 'userId', 'date', 'vehicleId', 'fuelType', 'totalPaid', 'pricePerLiter', 'liters', 'odometerKm', 'fullTank', 'createdAt', 'serverCreatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'date', 'vehicleId', 'fuelType', 'totalPaid', 'pricePerLiter', 'liters', 'odometerKm', 'fullTank', 'createdAt', 'serverCreatedAt'])
+        && data.id == fuelId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.date is string && data.date.size() == 10
+        && data.vehicleId in ['moto', 'carro']
+        && data.fuelType in ['Gasolina', 'Etanol', 'GNV']
+        && data.totalPaid is number && data.totalPaid >= 0
+        && data.pricePerLiter is number && data.pricePerLiter > 0
+        && data.liters is number && data.liters >= 0
+        && data.odometerKm is number && data.odometerKm >= 0
+        && data.fullTank is bool
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.serverCreatedAt is timestamp;
+    }
+
+    function isValidExpense(data, userId, expenseId) {
+      return data.keys().hasAll(['id', 'userId', 'date', 'vehicleId', 'category', 'amount', 'createdAt', 'serverCreatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'date', 'vehicleId', 'category', 'amount', 'notes', 'createdAt', 'serverCreatedAt'])
+        && data.id == expenseId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.date is string && data.date.size() == 10
+        && data.vehicleId in ['moto', 'carro', 'geral']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && data.amount is number && data.amount >= 0
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.serverCreatedAt is timestamp;
+    }
+
+    function isValidMaintenanceItem(data, userId, itemId) {
+      return data.keys().hasAll(['id', 'userId', 'vehicleId', 'name', 'intervalKm', 'lastChangeKm', 'nextChangeKm'])
+        && data.keys().hasOnly(['id', 'userId', 'vehicleId', 'name', 'intervalKm', 'lastChangeKm', 'nextChangeKm', 'lastChangeDate'])
+        && data.id == itemId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.vehicleId in ['moto', 'carro']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.intervalKm is number && data.intervalKm > 0
+        && data.lastChangeKm is number && data.lastChangeKm >= 0
+        && data.nextChangeKm is number && data.nextChangeKm >= 0
+        && (!('lastChangeDate' in data) || (data.lastChangeDate is string && data.lastChangeDate.size() <= 10));
+    }
+
+    function isValidMaintenanceLog(data, userId, logId) {
+      return data.keys().hasAll(['id', 'userId', 'date', 'vehicleId', 'itemName', 'odometerKm', 'amount', 'paidFromVault', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'date', 'vehicleId', 'itemId', 'itemName', 'odometerKm', 'amount', 'workshop', 'notes', 'paidFromVault', 'vaultRedemptionId', 'createdAt'])
+        && data.id == logId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.date is string && data.date.size() == 10
+        && data.vehicleId in ['moto', 'carro']
+        && (!('itemId' in data) || (data.itemId is string && data.itemId.size() <= 128))
+        && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 100
+        && data.odometerKm is number && data.odometerKm >= 0
+        && data.amount is number && data.amount >= 0
+        && (!('workshop' in data) || (data.workshop is string && data.workshop.size() <= 100))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.paidFromVault is bool
+        && (!('vaultRedemptionId' in data) || (data.vaultRedemptionId is string && data.vaultRedemptionId.size() <= 128))
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidVaultRedemption(data, userId, redemptionId) {
+      return data.keys().hasAll(['id', 'userId', 'date', 'vehicleId', 'category', 'amount', 'description', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'date', 'vehicleId', 'category', 'amount', 'description', 'createdAt'])
+        && data.id == redemptionId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.date is string && data.date.size() == 10
+        && data.vehicleId in ['moto', 'carro', 'geral']
+        && data.category in ['ipva_seguro', 'manutencao', 'depreciacao']
+        && data.amount is number && data.amount >= 0
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 200
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidRoutePlan(data, userId, routeId) {
+      return data.keys().hasAll(['id', 'userId', 'stops', 'autoOptimize', 'totalKm', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'startPoint', 'stops', 'autoOptimize', 'totalKm', 'updatedAt'])
+        && data.id == routeId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && (!('startPoint' in data) || data.startPoint == null || data.startPoint is map)
+        && data.stops is list && data.stops.size() <= 50
+        && (data.stops.size() == 0 || data.stops[0] is map)
+        && data.autoOptimize is bool
+        && data.totalKm is number && data.totalKm >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId) && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'dailyNetGoal', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /vehicles/{vehicleId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(vehicleId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(vehicleId)
+          && isValidVehicle(incoming(), userId, vehicleId)
+          && parentUserExists(userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(vehicleId)
+          && isValidVehicle(incoming(), userId, vehicleId)
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'active', 'model', 'year', 'plate', 'odometer', 'reserveRatePerKm', 'reserveSplit', 'reserveConfig', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(vehicleId);
+      }
+
+      match /shifts/{shiftId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(shiftId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(shiftId)
+          && isValidShift(incoming(), userId, shiftId)
+          && parentUserExists(userId)
+          && incoming().serverCreatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(shiftId)
+          && isValidShift(incoming(), userId, shiftId)
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'vehicleId', 'platforms', 'tripsCount', 'grossAmount', 'tipsAmount', 'kmStart', 'kmEnd', 'kmDriven', 'hoursWorked', 'reservaRetida', 'reservaSplit', 'notes']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(shiftId);
+      }
+
+      match /fuelLogs/{fuelId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(fuelId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(fuelId)
+          && isValidFuel(incoming(), userId, fuelId)
+          && parentUserExists(userId)
+          && incoming().serverCreatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(fuelId)
+          && isValidFuel(incoming(), userId, fuelId)
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'vehicleId', 'fuelType', 'totalPaid', 'pricePerLiter', 'liters', 'odometerKm', 'fullTank']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(fuelId);
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(expenseId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(expenseId)
+          && isValidExpense(incoming(), userId, expenseId)
+          && parentUserExists(userId)
+          && incoming().serverCreatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(expenseId)
+          && isValidExpense(incoming(), userId, expenseId)
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'vehicleId', 'category', 'amount', 'notes']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(expenseId);
+      }
+
+      match /maintenanceItems/{itemId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(itemId)
+          && isValidMaintenanceItem(incoming(), userId, itemId)
+          && parentUserExists(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(itemId)
+          && isValidMaintenanceItem(incoming(), userId, itemId)
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly(['vehicleId', 'name', 'intervalKm', 'lastChangeKm', 'nextChangeKm', 'lastChangeDate']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+      }
+
+      match /maintenanceLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(logId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(logId)
+          && isValidMaintenanceLog(incoming(), userId, logId)
+          && parentUserExists(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(logId)
+          && isValidMaintenanceLog(incoming(), userId, logId)
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'vehicleId', 'itemId', 'itemName', 'odometerKm', 'amount', 'workshop', 'notes', 'paidFromVault', 'vaultRedemptionId']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(logId);
+      }
+
+      match /vaultRedemptions/{redemptionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(redemptionId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(redemptionId)
+          && isValidVaultRedemption(incoming(), userId, redemptionId)
+          && parentUserExists(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(redemptionId)
+          && isValidVaultRedemption(incoming(), userId, redemptionId)
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'vehicleId', 'category', 'amount', 'description']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(redemptionId);
+      }
+
+      match /routes/{routeId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(routeId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(routeId)
+          && isValidRoutePlan(incoming(), userId, routeId)
+          && parentUserExists(userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(routeId)
+          && isValidRoutePlan(incoming(), userId, routeId)
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['startPoint', 'stops', 'autoOptimize', 'totalKm', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(routeId);
+      }
+    }
+  }
+}

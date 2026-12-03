@@ -1,0 +1,206 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile and preferences for an authenticated driver.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "dailyNetGoal": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "dailyNetGoal", "createdAt", "updatedAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Vehicle configuration, odometer, and reserve rate per KM.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["moto", "carro"] },
+        "userId": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "model": { "type": "string", "maxLength": 80 },
+        "year": { "type": "string", "maxLength": 10 },
+        "plate": { "type": "string", "maxLength": 20 },
+        "odometer": { "type": "number" },
+        "reserveRatePerKm": { "type": "number" },
+        "reserveSplit": { "type": "object" },
+        "reserveConfig": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "label", "active", "model", "odometer", "reserveRatePerKm", "reserveSplit", "reserveConfig", "updatedAt"]
+    },
+    "ShiftEntry": {
+      "title": "ShiftEntry",
+      "description": "Completed driver shift with earnings, mileage, and automatic vault retention.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 10 },
+        "vehicleId": { "type": "string", "enum": ["moto", "carro"] },
+        "platforms": { "type": "array" },
+        "tripsCount": { "type": "number" },
+        "grossAmount": { "type": "number" },
+        "tipsAmount": { "type": "number" },
+        "kmStart": { "type": "number" },
+        "kmEnd": { "type": "number" },
+        "kmDriven": { "type": "number" },
+        "hoursWorked": { "type": "number" },
+        "reservaRetida": { "type": "number" },
+        "reservaSplit": { "type": "object" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "date", "vehicleId", "platforms", "tripsCount", "grossAmount", "tipsAmount", "kmStart", "kmEnd", "kmDriven", "hoursWorked", "reservaRetida", "reservaSplit", "createdAt", "serverCreatedAt"]
+    },
+    "FuelEntry": {
+      "title": "FuelEntry",
+      "description": "Refueling record with liters and odometer for KM/L calculation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 10 },
+        "vehicleId": { "type": "string", "enum": ["moto", "carro"] },
+        "fuelType": { "type": "string", "enum": ["Gasolina", "Etanol", "GNV"] },
+        "totalPaid": { "type": "number" },
+        "pricePerLiter": { "type": "number" },
+        "liters": { "type": "number" },
+        "odometerKm": { "type": "number" },
+        "fullTank": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "date", "vehicleId", "fuelType", "totalPaid", "pricePerLiter", "liters", "odometerKm", "fullTank", "createdAt", "serverCreatedAt"]
+    },
+    "ExpenseEntry": {
+      "title": "ExpenseEntry",
+      "description": "Operational expense entry (food, wash, tolls, phone plan, other).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 10 },
+        "vehicleId": { "type": "string", "enum": ["moto", "carro", "geral"] },
+        "category": { "type": "string", "maxLength": 40 },
+        "amount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "date", "vehicleId", "category", "amount", "createdAt", "serverCreatedAt"]
+    },
+    "MaintenanceItem": {
+      "title": "MaintenanceItem",
+      "description": "Preventive maintenance interval tracker per vehicle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "vehicleId": { "type": "string", "enum": ["moto", "carro"] },
+        "name": { "type": "string", "maxLength": 100 },
+        "intervalKm": { "type": "number" },
+        "lastChangeKm": { "type": "number" },
+        "nextChangeKm": { "type": "number" },
+        "lastChangeDate": { "type": "string", "maxLength": 10 }
+      },
+      "required": ["id", "userId", "vehicleId", "name", "intervalKm", "lastChangeKm", "nextChangeKm"]
+    },
+    "MaintenanceLog": {
+      "title": "MaintenanceLog",
+      "description": "Completed maintenance service log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 10 },
+        "vehicleId": { "type": "string", "enum": ["moto", "carro"] },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "itemName": { "type": "string", "maxLength": 100 },
+        "odometerKm": { "type": "number" },
+        "amount": { "type": "number" },
+        "workshop": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "paidFromVault": { "type": "boolean" },
+        "vaultRedemptionId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "userId", "date", "vehicleId", "itemName", "odometerKm", "amount", "paidFromVault", "createdAt"]
+    },
+    "VaultRedemption": {
+      "title": "VaultRedemption",
+      "description": "Withdrawal from the reserve vault for IPVA, insurance, maintenance, or depreciation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 10 },
+        "vehicleId": { "type": "string", "enum": ["moto", "carro", "geral"] },
+        "category": { "type": "string", "enum": ["ipva_seguro", "manutencao", "depreciacao"] },
+        "amount": { "type": "number" },
+        "description": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "userId", "date", "vehicleId", "category", "amount", "description", "createdAt"]
+    },
+    "RoutePlan": {
+      "title": "RoutePlan",
+      "description": "Saved route planner state with start location and ordered stops.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "startPoint": { "type": "object" },
+        "stops": { "type": "array" },
+        "autoOptimize": { "type": "boolean" },
+        "totalKm": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "stops", "autoOptimize", "totalKm", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and settings owned strictly by userId."
+    },
+    "/users/{userId}/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Per-user vehicle configurations (moto, carro)."
+    },
+    "/users/{userId}/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/ShiftEntry" },
+      "description": "Per-user driver shifts."
+    },
+    "/users/{userId}/fuelLogs/{fuelId}": {
+      "schema": { "$ref": "#/entities/FuelEntry" },
+      "description": "Per-user fuel logs."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseEntry" },
+      "description": "Per-user operational expenses."
+    },
+    "/users/{userId}/maintenanceItems/{itemId}": {
+      "schema": { "$ref": "#/entities/MaintenanceItem" },
+      "description": "Per-user preventive maintenance schedules."
+    },
+    "/users/{userId}/maintenanceLogs/{logId}": {
+      "schema": { "$ref": "#/entities/MaintenanceLog" },
+      "description": "Per-user maintenance completion history."
+    },
+    "/users/{userId}/vaultRedemptions/{redemptionId}": {
+      "schema": { "$ref": "#/entities/VaultRedemption" },
+      "description": "Per-user vault withdrawals."
+    },
+    "/users/{userId}/routes/{routeId}": {
+      "schema": { "$ref": "#/entities/RoutePlan" },
+      "description": "Per-user saved route plans and stops."
+    }
+  }
+}
