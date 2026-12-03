@@ -10,6 +10,7 @@ import { QuickActionSheet } from './components/QuickActionSheet';
 import { RelatoriosTab } from './components/RelatoriosTab';
 import { RotasTab } from './components/RotasTab';
 import { SettingsModal } from './components/SettingsModal';
+import { SyncErrorBanner } from './components/SyncErrorBanner';
 import { TopBar } from './components/TopBar';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import { useRotaStore } from './hooks/useRotaStore';
@@ -55,6 +56,8 @@ function MainApp() {
         )}
         <AuthGate
           onSignInGoogle={store.signInWithGoogle}
+          signingIn={store.signingIn}
+          errorMessage={store.authError}
           onAppInstalled={() =>
             store.showToast('Aplicativo instalado na tela inicial!', 'success')
           }
@@ -83,6 +86,14 @@ function MainApp() {
         <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-1.5 text-center text-xs font-medium text-amber-300">
           Modo offline ativo — exibindo dados salvos em cache.
         </div>
+      )}
+
+      {store.syncError && (
+        <SyncErrorBanner
+          message={store.syncError}
+          retrying={store.retryingSync}
+          onRetry={store.retrySync}
+        />
       )}
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-12">

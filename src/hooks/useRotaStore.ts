@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   User,
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from 'firebase/auth';
 import {
@@ -47,6 +49,66 @@ export interface ToastMessage {
   tone: 'success' | 'info' | 'warning' | 'error';
 }
 
+const POPUP_FALLBACK_CODES = new Set([
+  'auth/popup-blocked',
+  'auth/operation-not-supported-in-this-environment',
+]);
+
+function getAuthErrorCode(error: unknown): string | null {
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code: unknown }).code;
+    return typeof code === 'string' ? code : null;
+  }
+  return null;
+}
+
+function describeAuthError(error: unknown): string {
+  const code = getAuthErrorCode(error);
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return `O domínio "${host}" não está autorizado no Firebase. No Firebase Console, abra Authentication > Settings > Authorized domains e adicione "${host}".`;
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Login cancelado. Toque no botão para tentar novamente.';
+    case 'auth/network-request-failed':
+      return 'Sem conexão com a internet. Verifique sua rede e tente novamente.';
+    case 'auth/operation-not-allowed':
+      return 'O login com Google não está ativado no Firebase. Ative o provedor Google em Authentication > Sign-in method.';
+    case 'auth/popup-blocked':
+      return 'O navegador bloqueou a janela de login. Permita pop-ups para este site e tente novamente.';
+    case 'auth/too-many-requests':
+      return 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.';
+    case 'auth/user-disabled':
+      return 'Esta conta Google foi desativada neste aplicativo.';
+    default:
+      return `Não foi possível entrar com o Google${code ? ` (${code})` : ''}. Tente novamente.`;
+  }
+}
+
+function describeFirestoreError(error: unknown): string {
+  const code = getAuthErrorCode(error) ?? '';
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const has = (text: string) => code.includes(text) || message.includes(text);
+
+  if (has('permission-denied') || has('insufficient permissions')) {
+    return 'O banco de dados recusou o acesso aos seus dados (permission-denied). Confira se as regras do Firestore estão publicadas no banco usado pelo app e se você entrou com o mesmo e-mail Google de antes.';
+  }
+  if (has('unavailable') || has('offline') || has('network')) {
+    return 'Não foi possível conectar ao banco de dados. Verifique sua internet e toque em "Tentar novamente".';
+  }
+  if (has('not-found') || has('does not exist')) {
+    return 'O banco de dados do app não foi encontrado no Firebase. Confira a configuração do projeto.';
+  }
+  if (has('failed-precondition') || has('index')) {
+    return 'O banco de dados precisa de um índice para essa consulta. Veja o console do navegador para o link de criação.';
+  }
+  if (has('unauthenticated')) {
+    return 'Sua sessão expirou. Saia e entre novamente com sua conta Google.';
+  }
+  return `Não foi possível carregar seus dados${code ? ` (${code})` : ''}. Toque em "Tentar novamente".`;
+}
+
 function generateId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -64,9 +126,14 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
 export function useRotaStore() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
   const [cloudState, setCloudState] = useState<AppState>(createEmptyState);
   const [cloudReady, setCloudReady] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncAttempt, setSyncAttempt] = useState(0);
+  const [retryingSync, setRetryingSync] = useState(false);
 
   const state = cloudState;
 
@@ -82,6 +149,11 @@ export function useRotaStore() {
   );
 
   const dismissToast = useCallback(() => setToast(null), []);
+
+  const reportSyncError = useCallback((error: unknown, path: string) => {
+    console.error(`[sync] Failed to load ${path}:`, error);
+    setSyncError(describeFirestoreError(error));
+  }, []);
 
   // Ensure user profile and default empty vehicles exist in Firestore
   const ensureCloudUserInitialized = useCallback(async (u: User) => {
@@ -184,18 +256,29 @@ export function useRotaStore() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
-      if (nextUser) {
-        setCloudReady(false);
-        await ensureCloudUserInitialized(nextUser);
-        setCloudReady(true);
-      } else {
-        setCloudReady(false);
-        setCloudState(createEmptyState());
+      try {
+        if (nextUser) {
+          setAuthError(null);
+          setSyncError(null);
+          setCloudReady(false);
+          try {
+            await ensureCloudUserInitialized(nextUser);
+          } catch (error) {
+            console.error('[auth] Failed to initialize user data:', error);
+            setSyncError(describeFirestoreError(error));
+          }
+          setCloudReady(true);
+        } else {
+          setSyncError(null);
+          setCloudReady(false);
+          setCloudState(createEmptyState());
+        }
+      } finally {
+        setAuthLoading(false);
       }
-      setAuthLoading(false);
     });
     return () => unsub();
-  }, [ensureCloudUserInitialized]);
+  }, [ensureCloudUserInitialized, showToast]);
 
   // Firestore real-time listeners (strictly when authenticated and initialized)
   useEffect(() => {
@@ -220,7 +303,7 @@ export function useRotaStore() {
             }));
           }
         },
-        (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+        (err) => reportSyncError(err, `users/${uid}`)
       )
     );
 
@@ -251,7 +334,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, vehicles: nextVehicles }));
         },
         (err) =>
-          handleFirestoreError(err, OperationType.LIST, `users/${uid}/vehicles`)
+          reportSyncError(err, `users/${uid}/vehicles`)
       )
     );
 
@@ -271,7 +354,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, shifts: list }));
         },
         (err) =>
-          handleFirestoreError(err, OperationType.LIST, `users/${uid}/shifts`)
+          reportSyncError(err, `users/${uid}/shifts`)
       )
     );
 
@@ -289,7 +372,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, fuelLogs: list }));
         },
         (err) =>
-          handleFirestoreError(err, OperationType.LIST, `users/${uid}/fuelLogs`)
+          reportSyncError(err, `users/${uid}/fuelLogs`)
       )
     );
 
@@ -307,7 +390,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, expenses: list }));
         },
         (err) =>
-          handleFirestoreError(err, OperationType.LIST, `users/${uid}/expenses`)
+          reportSyncError(err, `users/${uid}/expenses`)
       )
     );
 
@@ -321,10 +404,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, maintenanceItems: list }));
         },
         (err) =>
-          handleFirestoreError(
-            err,
-            OperationType.LIST,
-            `users/${uid}/maintenanceItems`
+          reportSyncError(err, `users/${uid}/maintenanceItems`
           )
       )
     );
@@ -343,10 +423,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, maintenanceLogs: list }));
         },
         (err) =>
-          handleFirestoreError(
-            err,
-            OperationType.LIST,
-            `users/${uid}/maintenanceLogs`
+          reportSyncError(err, `users/${uid}/maintenanceLogs`
           )
       )
     );
@@ -365,10 +442,7 @@ export function useRotaStore() {
           setCloudState((prev) => ({ ...prev, vaultRedemptions: list }));
         },
         (err) =>
-          handleFirestoreError(
-            err,
-            OperationType.LIST,
-            `users/${uid}/vaultRedemptions`
+          reportSyncError(err, `users/${uid}/vaultRedemptions`
           )
       )
     );
@@ -393,10 +467,7 @@ export function useRotaStore() {
           }
         },
         (err) =>
-          handleFirestoreError(
-            err,
-            OperationType.GET,
-            `users/${uid}/routes/active`
+          reportSyncError(err, `users/${uid}/routes/active`
           )
       )
     );
@@ -404,19 +475,54 @@ export function useRotaStore() {
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [user, cloudReady]);
+  }, [user, cloudReady, syncAttempt, reportSyncError]);
+
+  const retrySync = useCallback(async () => {
+    if (!user) return;
+    setRetryingSync(true);
+    setSyncError(null);
+    try {
+      await ensureCloudUserInitialized(user);
+    } catch (error) {
+      console.error('[sync] Retry failed:', error);
+      setSyncError(describeFirestoreError(error));
+    } finally {
+      setSyncAttempt((n) => n + 1);
+      setRetryingSync(false);
+    }
+  }, [user, ensureCloudUserInitialized]);
+
+  // Surface errors from a previous redirect-based sign-in attempt
+  useEffect(() => {
+    getRedirectResult(auth).catch((error) => {
+      console.error('[auth] Redirect sign-in failed:', error);
+      setAuthError(describeAuthError(error));
+    });
+  }, []);
 
   // Auth actions
   const signInWithGoogle = useCallback(async () => {
+    setAuthError(null);
+    setSigningIn(true);
     try {
       await signInWithPopup(auth, googleProvider);
       showToast('Login realizado com sua conta Google!', 'success');
     } catch (error) {
-      const msg =
-        error instanceof Error && error.message.includes('popup-closed-by-user')
-          ? 'Login cancelado.'
-          : 'Não foi possível entrar com o Google. Tente novamente.';
-      showToast(msg, 'warning');
+      const code = getAuthErrorCode(error);
+      if (code && POPUP_FALLBACK_CODES.has(code)) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectError) {
+          console.error('[auth] Redirect sign-in failed:', redirectError);
+          setAuthError(describeAuthError(redirectError));
+          return;
+        }
+      }
+      console.error('[auth] Popup sign-in failed:', error);
+      setAuthError(describeAuthError(error));
+    } finally {
+      setSigningIn(false);
     }
   }, [showToast]);
 
@@ -1134,6 +1240,11 @@ export function useRotaStore() {
     state,
     user,
     authLoading,
+    authError,
+    signingIn,
+    syncError,
+    retryingSync,
+    retrySync,
     toast,
     dismissToast,
     showToast,
